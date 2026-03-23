@@ -44,10 +44,15 @@ BASE_DIR   = os.path.dirname(__file__)
 LOG_FILE   = os.path.join(BASE_DIR, "logs", "claudio.log")
 DATA_FILE  = os.path.join(BASE_DIR, "data", "historial.json")
 PAPER_FILE = os.path.join(BASE_DIR, "data", "paper_wallet.json")
+PID_FILE   = os.path.join(BASE_DIR, "data", "claudio.pid")
 
 # Garantizar que existan los directorios necesarios
 os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 os.makedirs(os.path.join(BASE_DIR, "data"), exist_ok=True)
+
+# Escribir PID para que hooks/scripts externos puedan matar solo este proceso
+with open(PID_FILE, "w") as _pf:
+    _pf.write(str(os.getpid()))
 if not os.path.exists(DATA_FILE):
     with open(DATA_FILE, "w") as _f:
         _f.write("[]")
@@ -77,7 +82,7 @@ def _offset_binance() -> int:
     try:
         srv = requests.get("https://api.binance.com/api/v3/time", timeout=5).json()["serverTime"]
         return srv - int(time.time() * 1000)
-    except:
+    except Exception:
         return 0
 
 client = Client(BINANCE_KEY, BINANCE_SECRET)
@@ -401,7 +406,7 @@ def obtener_posiciones_abiertas() -> list[tuple]:
                     precio = float(client.get_symbol_ticker(symbol=symbol)["price"])
                     if free * precio >= 10.0:
                         posiciones.append((symbol, free))
-                except:
+                except Exception:
                     continue
         return posiciones
     except Exception as e:
@@ -427,7 +432,7 @@ def calcular_pnl(symbol: str, qty: float) -> float:
         if entradas:
             precio_entrada = float(entradas[-1]["precio"])
             return round(((precio_actual - precio_entrada) / precio_entrada) * 100, 2)
-    except:
+    except Exception:
         pass
     return 0.0
 
@@ -438,8 +443,11 @@ def registrar_operacion(data: dict):
         with open(DATA_FILE) as f:
             historial = json.load(f)
     historial.append({**data, "timestamp": datetime.now().isoformat()})
-    with open(DATA_FILE, "w") as f:
+    # Escritura atómica: escribir a .tmp y renombrar para evitar corrupción
+    tmp_file = DATA_FILE + ".tmp"
+    with open(tmp_file, "w") as f:
         json.dump(historial, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_file, DATA_FILE)
 
 # ── Paper Trading ─────────────────────────────────────────────────────────────
 def cargar_paper_wallet() -> dict:
@@ -449,8 +457,10 @@ def cargar_paper_wallet() -> dict:
     return {"USDT": 1000.0}
 
 def guardar_paper_wallet(w: dict):
-    with open(PAPER_FILE, "w") as f:
+    tmp_file = PAPER_FILE + ".tmp"
+    with open(tmp_file, "w") as f:
         json.dump(w, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_file, PAPER_FILE)
 
 # ── Ejecutar órdenes ──────────────────────────────────────────────────────────
 def comprar(symbol: str, monto_usdt: float, estrategia: str, precio_ref: float, razon: str = "", atr: float = 0.0):
@@ -770,7 +780,7 @@ def verificar_cierre_posicion():
                         try:
                             orden = client.get_order(symbol=sym, orderId=order_id)
                             if orden["status"] != "FILLED":
-                                break
+                                continue
                             precio_fill = float(orden["price"]) or float(orden.get("stopPrice", 0))
                             qty         = float(orden["origQty"])
                             tipo        = orden["type"]
@@ -809,7 +819,7 @@ def verificar_cierre_posicion():
                             else:
                                 _perdidas_consecutivas = 0
                             break
-                        except:
+                        except (BinanceAPIException, KeyError):
                             continue
                 except Exception as e:
                     log.warning(f"Error chequeando orden cerrada {order_id}: {e}")
@@ -858,7 +868,7 @@ def actualizar_trailing_stop(symbol: str, qty: float):
         for o in orders:
             try:
                 client.cancel_order(symbol=symbol, orderId=o["orderId"])
-            except:
+            except Exception:
                 pass
         time.sleep(0.5)
 

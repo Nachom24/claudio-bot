@@ -7,9 +7,14 @@ Bot de trading automático para Binance spot. Corre 24/7 en Windows via `iniciar
 ```
 claudio_bot.py     — bot principal, todo en un archivo
 iniciar.bat        — watchdog que mantiene el bot corriendo
+daily_review.py    — revisión diaria automática (Task Scheduler 20:00)
+backtest.py        — backtester de estrategias
 .env               — configuración y credenciales
+.gitignore         — excluye .env, logs/, data/
 logs/claudio.log   — log en tiempo real
 data/historial.json — registro de operaciones
+data/claudio.pid   — PID del proceso del bot (para restart seguro)
+data/daily_review.json — historial de revisiones diarias
 data/paper_wallet.json — wallet para modo paper
 ```
 
@@ -101,6 +106,13 @@ tail -20 logs/claudio.log
 18. /vender SYMBOL — cierra solo una posición específica por Telegram
 19. Breakout desactivada — WR 27% en backtest 90d
 20. Backtest corregido — `next_entry` evita señales solapadas en el mismo símbolo
+21. PID file (`data/claudio.pid`) — permite matar solo el proceso del bot, no todos los python.exe
+22. Fix `verificar_cierre_posicion` — `break` → `continue` cuando status ≠ FILLED (antes cortaba búsqueda prematuramente)
+23. Fix `bare except:` → `except Exception:` en 5 lugares — ya no traga KeyboardInterrupt/SystemExit
+24. Escritura atómica en `registrar_operacion` y `guardar_paper_wallet` — escribe a .tmp y renombra
+25. MCP Server Binance (`~/.claude/mcp/binance_mcp.py`) — 11 herramientas para consulta directa
+26. Revisión diaria automática (`daily_review.py`) — Task Scheduler 20:00 → resumen por Telegram
+27. Git inicializado + reglas de autonomía en CLAUDE.md
 
 ## Resultados backtest (últimos resultados: 90 días, top 10 pares)
 | Config | Señales | Win rate | PnL medio |
@@ -164,5 +176,6 @@ tail -20 logs/claudio.log
 ## Notas importantes
 - El bot corre en **modo REAL** sobre Binance
 - Nunca modificar órdenes activas sin cancelar primero (Binance rechaza edición)
-- El `historial.json` actualmente está vacío — las compras reales no se están registrando bien (bug pendiente)
+- El `historial.json` usa escritura atómica (write→tmp→rename) para evitar corrupción
+- Bug fijo: `verificar_cierre_posicion` ahora busca correctamente entre todos los símbolos
 - Siempre verificar sintaxis con `python -c "import ast; ast.parse(open('claudio_bot.py').read())"` antes de reiniciar
