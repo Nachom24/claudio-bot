@@ -1,0 +1,17 @@
+# Credenciales
+.env
+
+# Logs
+logs/
+
+# Datos runtime
+data/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.vscode/
+.idea/
