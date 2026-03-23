@@ -124,6 +124,43 @@ tail -20 logs/claudio.log
 - Analizar solo momentum (41% WR) — caida+rebote tiene muchos falsos positivos en tendencia bajista
 - Filtro adicional: solo operar cuando BTC está en tendencia alcista (EMA semanal)
 
+## Reglas de autonomía para Claude
+
+### Actuar SIN preguntar (reversible / bajo riesgo)
+- **Bug evidente en el código** → fixear y reiniciar el bot
+- **Error de sintaxis** → corregir y reiniciar
+- **Bot caído sin razón** → reiniciar via `taskkill /F /IM python.exe`
+- **Optimizar logs o formateo** → aplicar directo
+- **Agregar métricas al historial** → aplicar directo
+- **Ajustar SCORE_MINIMO** entre 50-200 → aplicar directo
+- **Agregar filtros técnicos nuevos** (RSI, MACD, EMA) → aplicar y testear
+- **Mejorar hooks o scripts auxiliares** → aplicar directo
+
+### Actuar CON aviso breve (medio riesgo)
+- **Activar/desactivar una estrategia** → hacerlo y avisar por qué
+- **Cambiar OPERACION_PCT o RIESGO_PCT** → hacerlo y avisar
+- **Cambiar lógica de SL/TP** → hacerlo y avisar el impacto
+- **Rotar de 1 a 2 posiciones o viceversa** → hacerlo y avisar
+
+### Preguntar ANTES (alto riesgo / irreversible)
+- **Cambiar MODO de paper a real o viceversa**
+- **Ejecutar órdenes manuales en Binance**
+- **Borrar historial o datos**
+- **Cambiar credenciales o API keys**
+
+### Criterios de rendimiento (guías para decisiones)
+- **Win rate < 30% en últimas 20 ops** → considerar pausar estrategia, avisar
+- **3+ SL consecutivos** → el bot se auto-pausa (ya implementado), revisar si hay patrón
+- **Score promedio de operaciones ganadoras vs perdedoras** → usar para ajustar SCORE_MINIMO
+- **Si BTC cae >5% en 24h** → considerar subir SCORE_MINIMO temporalmente
+- **Si una estrategia tiene WR < 25% en 30 ops** → desactivarla y avisar
+
+### Ante errores del bot
+- **API error (timeout, rate limit)** → no tocar, el bot reintenta solo
+- **Error de lógica (excepción en el log)** → diagnosticar, fixear, reiniciar
+- **Bot en loop de "saldo insuficiente"** → es normal si todo el capital está en posición, no hacer nada
+- **OCO rechazada por Binance** → revisar parámetros de precio (tickSize, minNotional)
+
 ## Notas importantes
 - El bot corre en **modo REAL** sobre Binance
 - Nunca modificar órdenes activas sin cancelar primero (Binance rechaza edición)
