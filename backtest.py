@@ -25,6 +25,7 @@ client.timestamp_offset = srv - int(time.time() * 1000)
 # ── Parámetros ─────────────────────────────────────────────────────────────────
 RIESGO_PCT        = float(os.getenv("RIESGO_PCT", 0.03))
 TRAILING_TRIGGER  = float(os.getenv("TRAILING_TRIGGER_PCT", 3.0))
+SCORE_MINIMO      = float(os.getenv("SCORE_MINIMO", 200))
 COMISION          = 0.001   # 0.1% por lado (Binance spot estándar)
 
 # ── Indicadores (copiados del bot) ─────────────────────────────────────────────
@@ -125,7 +126,16 @@ def simular_operacion(klines_1h, idx_entrada, atr, estrategia):
             "duracion_h": 72, "estrategia": estrategia}
 
 # ── Evaluar señales en un símbolo ──────────────────────────────────────────────
-def backtest_symbol(symbol, klines_1h, klines_4h):
+def btc_macro_alcista(klines_btc_1w, fecha_ms):
+    """Verifica si BTC estaba sobre EMA20 semanal en una fecha dada."""
+    velas_antes = [k for k in klines_btc_1w if int(k[0]) <= fecha_ms]
+    if len(velas_antes) < 21:
+        return True
+    closes = [float(k[4]) for k in velas_antes]
+    ema20 = ema_serie(closes, 20)
+    return closes[-1] > ema20[-1]
+
+def backtest_symbol(symbol, klines_1h, klines_4h, klines_btc_1w=None):
     resultados  = []
     ventana     = 50   # velas necesarias para indicadores
     next_entry  = 0    # índice mínimo para la próxima entrada (simula cooldown/posición abierta)
@@ -137,38 +147,46 @@ def backtest_symbol(symbol, klines_1h, klines_4h):
         k_ventana = klines_1h[i - ventana: i + 1]
         closes    = [float(k[4]) for k in k_ventana]
 
-        rsi              = calcular_rsi(closes)
-        _, _, histo      = calcular_macd(closes)
-        atr              = calcular_atr(k_ventana)
-        high24           = max(float(k[2]) for k in k_ventana[-24:])
-        low24            = min(float(k[3]) for k in k_ventana[-24:])
         precio           = closes[-1]
-        cambio_24h       = (precio - closes[-24]) / closes[-24] * 100 if len(closes) >= 24 else 0
-        tendencia_ok     = tendencia_4h_alcista(klines_4h[:i]) if len(klines_4h) > 20 else True
-
-        estrategia = None
 
         # Filtrar stablecoins disfrazadas
         if 0.95 <= precio <= 1.05:
             continue
 
-        # Breakout — desactivada (WR 27% en backtest 90d)
-        # Momentum
-        elif cambio_24h > 3 and rsi > 45 and histo > 0 and tendencia_ok and rsi < 72:
-            estrategia = "momentum"
-        # Caída + Rebote — RSI < 40, rebote > 20%
-        elif cambio_24h <= -4 and rsi < 40 and rsi > 20:
-            rango  = high24 - low24
-            rebote = (precio - low24) / rango if rango > 0 else 0
-            if rebote > 0.20:
-                estrategia = "caida+rebote"
-        # Acumulación — desactivada (WR 30%, drag principal)
+        # Filtro BTC macro: solo operar si BTC está en tendencia alcista
+        if klines_btc_1w:
+            fecha_ms = int(klines_1h[i][0])
+            if not btc_macro_alcista(klines_btc_1w, fecha_ms):
+                continue
 
-        if estrategia:
+        rsi              = calcular_rsi(closes)
+        _, _, histo      = calcular_macd(closes)
+        atr              = calcular_atr(k_ventana)
+        high24           = max(float(k[2]) for k in k_ventana[-24:])
+        low24            = min(float(k[3]) for k in k_ventana[-24:])
+        cambio_24h       = (precio - closes[-24]) / closes[-24] * 100 if len(closes) >= 24 else 0
+        tendencia_ok     = tendencia_4h_alcista(klines_4h[:i]) if len(klines_4h) > 20 else True
+
+        estrategia = None
+        score = 0
+
+        # Breakout — desactivada (WR 27%)
+        # Caída + Rebote — desactivada (falsos positivos en tendencia bajista)
+        # Acumulación — desactivada (WR 30%)
+
+        # Solo Momentum
+        if cambio_24h > 3 and rsi > 45 and histo > 0 and tendencia_ok and rsi < 72:
+            # Simular score (usando trades estimado de volumen como proxy)
+            vol_proxy = float(klines_1h[i][5])  # volume
+            score = cambio_24h * (vol_proxy / 10_000)
+            estrategia = "momentum"
+
+        if estrategia and score >= SCORE_MINIMO:
             res = simular_operacion(klines_1h, i, atr, estrategia)
             res["symbol"]  = symbol
             res["fecha"]   = datetime.fromtimestamp(int(klines_1h[i][0]) / 1000).strftime("%Y-%m-%d %H:%M")
             res["precio"]  = round(precio, 6)
+            res["score"]   = round(score, 1)
             resultados.append(res)
             # Avanzar hasta después del cierre de esta operación (evita señales solapadas)
             next_entry = i + res["duracion_h"] + 1
@@ -197,12 +215,16 @@ def main():
 
     todos_resultados = []
 
+    # Descargar BTC semanal para filtro macro
+    print("  Descargando BTC semanal para filtro macro...", flush=True)
+    klines_btc_1w = get_klines_historico("BTCUSDT", "1w", args.dias + 200)
+
     for sym in simbolos:
         print(f"  Descargando {sym}...", end=" ", flush=True)
         try:
             klines_1h = get_klines_historico(sym, "1h", args.dias + 5)
             klines_4h = get_klines_historico(sym, "4h", args.dias + 10)
-            resultados = backtest_symbol(sym, klines_1h, klines_4h)
+            resultados = backtest_symbol(sym, klines_1h, klines_4h, klines_btc_1w)
             todos_resultados.extend(resultados)
             wins = sum(1 for r in resultados if r["pnl_pct"] > 0)
             print(f"{len(resultados)} señales | {wins} wins")
